@@ -1,8 +1,17 @@
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { Avatar, Button, SiteFooter, SiteHeader, type SiteNavLink } from '@helms-ai/ui';
 import type { ContributorProfile, MarketplaceMetaResponse } from '../../../shared/contracts';
 import { initialsFor } from '../atoms/MarketplaceBadges';
 import type { MarketplaceRoute } from '../router/useMarketplaceRoute';
+
+interface MarketplaceShellProps {
+  route: MarketplaceRoute;
+  meta: MarketplaceMetaResponse | null;
+  contributor: ContributorProfile | null;
+  onNavigate: (href: string) => void;
+  onLogout: () => void;
+  children: ReactNode;
+}
 
 export function MarketplaceShell({
   route,
@@ -11,14 +20,7 @@ export function MarketplaceShell({
   onNavigate,
   onLogout,
   children,
-}: {
-  route: MarketplaceRoute;
-  meta: MarketplaceMetaResponse | null;
-  contributor: ContributorProfile | null;
-  onNavigate: (href: string) => void;
-  onLogout: () => void;
-  children: ReactNode;
-}) {
+}: MarketplaceShellProps): ReactElement {
   const navLinks: SiteNavLink[] = [
     { label: 'Agent Bus', href: 'https://agent-bus.helms.ai/', external: true },
     { label: 'Docs', href: 'https://agent-bus.helms.ai/docs', external: true },
@@ -27,6 +29,7 @@ export function MarketplaceShell({
     ...(contributor?.is_admin
       ? [{ label: 'Admin', href: '/marketplace/admin', active: route.kind === 'admin' }]
       : []),
+    { label: 'Open Source', href: 'https://helms.ai/open-source/#agent-bus', reload: true },
   ];
 
   const extraActions = contributor ? (

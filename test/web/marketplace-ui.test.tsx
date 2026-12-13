@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MARKETPLACE_CATEGORIES, type IndexExtensionEntry } from '../../shared/contracts';
 import { App } from '../../web/src/App';
@@ -119,6 +119,10 @@ describe('Marketplace Atomic Design UI', () => {
     const repository = 'https://github.com/Helms-AI/agent-bus-marketplace';
     expect(screen.getByRole('link', { name: 'Marketplace Repo' })).toHaveAttribute('href', repository);
     expect(screen.getByRole('link', { name: 'GitHub' })).toHaveAttribute('href', repository);
+    const header = within(screen.getByRole('navigation', { name: 'Primary' }));
+    const openSource = header.getByRole('link', { name: 'Open Source' });
+    expect(openSource).toHaveAttribute('href', 'https://helms.ai/open-source/#agent-bus');
+    expect(openSource).not.toHaveAttribute('target');
 
     fireEvent.click(screen.getAllByText('Discord Bridge')[0]!);
 

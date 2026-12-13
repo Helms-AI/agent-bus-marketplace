@@ -18,6 +18,19 @@ body {
   flex-direction: column;
 }
 
+@media (max-width: 600px), (pointer: coarse) {
+  .abm-shell > header nav {
+    gap: 0 var(--space-5);
+  }
+
+  .abm-shell > header nav a {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--size-touch);
+    min-height: var(--size-touch);
+  }
+}
+
 .abm-main {
   flex: 1;
   width: 100%;
