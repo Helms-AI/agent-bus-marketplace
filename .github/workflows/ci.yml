@@ -21,7 +21,7 @@ jobs:
           cache: npm
       - name: Install dependencies
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN || github.token }}
+          NODE_AUTH_TOKEN: ${{ github.token }}
         run: npm ci
       - name: Run unit, security, workflow, and UI tests
         run: npm test

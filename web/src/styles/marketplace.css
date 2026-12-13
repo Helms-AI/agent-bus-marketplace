@@ -18,6 +18,17 @@ body {
   flex-direction: column;
 }
 
+.abm-shell > header > div {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  padding-inline: var(--space-5);
+}
+
+@media (max-width: 760px) {
+  .abm-shell > header > div { padding-inline: var(--space-3); }
+}
+
 @media (max-width: 600px), (pointer: coarse) {
   .abm-shell > header nav {
     gap: 0 var(--space-5);
