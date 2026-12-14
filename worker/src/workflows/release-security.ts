@@ -5,6 +5,7 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from 'cloudflare:workers';
 import type { MarketplaceEnv } from '../env';
 import { FetchGitHubClient } from '../github/client';
+import { defaultReleaseSource } from '../releases/github';
 import {
   type ReleaseWorkflowParams,
   runReleaseSecurityWorkflow,
@@ -21,7 +22,8 @@ export class ReleaseSecurityWorkflow extends WorkflowEntrypoint<MarketplaceEnv, 
       appPrivateKeyPem: this.env.GITHUB_APP_PRIVATE_KEY,
     });
 
-    await runReleaseSecurityWorkflow(this.env, github, event.payload, {
+    const releases = defaultReleaseSource(this.env, github, event.payload.installationId);
+    await runReleaseSecurityWorkflow(this.env, releases, event.payload, {
       async do<T>(name: string, fn: () => Promise<T>): Promise<T> {
         return step.do(
           name,

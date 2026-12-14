@@ -5,9 +5,9 @@
  */
 
 import type { SecurityCheckStepResult } from '../../../shared/contracts';
-import { fromBase64, toBase64 } from '../crypto/ed25519';
-import type { MarketplaceEnv } from '../env';
-import type { GitHubClient, GitHubReleasePayload } from '../github/client';
+import { fromBase64 } from '../crypto/ed25519';
+import { getPublicBaseUrl, type MarketplaceEnv } from '../env';
+import type { DiscoveredRelease, ReleaseAsset, ReleaseSource } from '../releases/source';
 import { makeStep } from '../security/checks';
 import { evaluateReleaseSecurityPipeline } from '../security/pipeline';
 import { MAX_METADATA_BYTES, MAX_TARBALL_BYTES } from '../security/tar';
@@ -32,12 +32,18 @@ const directExecutor: StepExecutor = {
   },
 };
 
+export interface ReleaseWorkflowResult {
+  readonly ok: boolean;
+  readonly approvalStatus: string;
+  readonly error?: string;
+}
+
 export async function runReleaseSecurityWorkflow(
   env: MarketplaceEnv,
-  github: GitHubClient,
+  releases: ReleaseSource,
   params: ReleaseWorkflowParams,
   step: StepExecutor = directExecutor,
-): Promise<{ ok: boolean; approvalStatus: string; error?: string }> {
+): Promise<ReleaseWorkflowResult> {
   const repo = new MarketplaceRepository(env.DB);
   const publisher = new IndexPublisher(env, repo);
 
@@ -49,21 +55,18 @@ export async function runReleaseSecurityWorkflow(
     return lr;
   });
 
-  // Fetch GitHub release metadata & assets
-  let releasePayload: GitHubReleasePayload;
+  // Discover release metadata and read assets from the configured source.
+  let releasePayload: Pick<DiscoveredRelease, 'draft' | 'prerelease' | 'body'>;
   let manifestBytes: Uint8Array;
   let checksumsBytes: Uint8Array;
   let tarballBytes: Uint8Array;
   let tarballFilename: string;
-  let fallbackUrl: string;
+  let fallbackUrl: string | undefined;
 
   try {
     const fetched = await step.do('fetch-github-release-assets', async () => {
-      let token: string | undefined;
-      if (params.installationId > 0 && env.GITHUB_APP_ID && env.GITHUB_APP_PRIVATE_KEY) {
-        token = await github.createInstallationToken(params.installationId);
-      }
-      const rel = await github.fetchReleaseByTag(linkedRepo.repo_full_name, params.releaseTag, token);
+      const identity = { source: linkedRepo.repo_full_name, version: params.releaseTag };
+      const rel = await releases.findRelease(identity);
       const manifestAsset = rel.assets.find((a) => a.name === 'extension.json');
       const checksumsAsset = rel.assets.find((a) => a.name === 'checksums.txt');
       const tarballAsset = rel.assets.find((a) => a.name.endsWith('.tar.gz'));
@@ -74,19 +77,22 @@ export async function runReleaseSecurityWorkflow(
         );
       }
 
-      const [mBytes, cBytes, tBytes] = await Promise.all([
-        github.downloadAsset(manifestAsset, MAX_METADATA_BYTES, token),
-        github.downloadAsset(checksumsAsset, MAX_METADATA_BYTES, token),
-        github.downloadAsset(tarballAsset, MAX_TARBALL_BYTES, token),
+      const read = (asset: ReleaseAsset, maxBytes: number) => releases.readAsset({
+        ...identity, releaseId: rel.id, assetId: asset.id, maxBytes, expectedSha256: asset.sha256,
+      });
+      const [manifest, checksums, tarball] = await Promise.all([
+        read(manifestAsset, MAX_METADATA_BYTES),
+        read(checksumsAsset, MAX_METADATA_BYTES),
+        read(tarballAsset, MAX_TARBALL_BYTES),
       ]);
 
       return {
-        release: rel,
-        manifestBase64: toBase64(mBytes),
-        checksumsBase64: toBase64(cBytes),
-        tarballBase64: toBase64(tBytes),
+        release: { draft: rel.draft, prerelease: rel.prerelease, body: rel.body },
+        manifestBase64: manifest.contentBase64,
+        checksumsBase64: checksums.contentBase64,
+        tarballBase64: tarball.contentBase64,
         tarballFilename: tarballAsset.name,
-        fallbackUrl: tarballAsset.browser_download_url,
+        fallbackUrl: tarballAsset.downloadUrl ?? null,
       };
     });
 
@@ -95,10 +101,10 @@ export async function runReleaseSecurityWorkflow(
     checksumsBytes = fromBase64(fetched.checksumsBase64);
     tarballBytes = fromBase64(fetched.tarballBase64);
     tarballFilename = fetched.tarballFilename;
-    fallbackUrl = fetched.fallbackUrl;
+    fallbackUrl = fetched.fallbackUrl ?? undefined;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    const failStep = makeStep(2, 'asset_fetch', 'Fetch GitHub release assets', 'failed', Date.now(), msg);
+    const failStep = makeStep(2, 'asset_fetch', 'Fetch release assets', 'failed', Date.now(), msg);
     await repo.updateSecurityRun(params.runId, {
       status: 'failed',
       approval_status: 'rejected',
@@ -228,7 +234,7 @@ export async function runReleaseSecurityWorkflow(
       artifact_filename: manifest.artifact.filename,
       artifact_r2_key: artifactR2Key,
       manifest_r2_key: manifestR2Key,
-      fallback_url: fallbackUrl,
+      fallback_url: fallbackUrl ?? `${getPublicBaseUrl(env).replace(/\/+$/, '')}/artifacts/${sha}/${encodeURIComponent(manifest.artifact.filename)}`,
       manifest,
       capabilities_hash: evaluation.capabilitiesHash!,
       capability_escalated: evaluation.capabilityEscalated,

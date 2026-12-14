@@ -23,6 +23,7 @@ export interface GitHubReleaseAsset {
   readonly name: string;
   readonly size: number;
   readonly browser_download_url: string;
+  readonly digest?: string | null;
   readonly url: string;
 }
 
@@ -45,6 +46,51 @@ export interface GitHubRepoSummary {
   readonly description: string | null;
 }
 
+export class GitHubReleaseHttpError extends Error {
+  constructor(message: string, readonly status: number, readonly rateLimited: boolean) {
+    super(message);
+  }
+}
+
+export class GitHubDownloadLimitError extends Error {}
+
+function releaseHttpError(message: string, response: Response): GitHubReleaseHttpError {
+  return new GitHubReleaseHttpError(
+    message, response.status,
+    response.status === 429 || response.headers.has('retry-after') || response.headers.get('x-ratelimit-remaining') === '0',
+  );
+}
+
+function positiveId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function githubUrl(value: unknown, host: string): value is string {
+  return typeof value === 'string' && value.startsWith(`https://${host}/`);
+}
+
+function isReleaseAsset(value: unknown): value is GitHubReleaseAsset {
+  return typeof value === 'object' && value !== null &&
+    'id' in value && positiveId(value.id) &&
+    'name' in value && typeof value.name === 'string' && value.name.length > 0 && value.name.length <= 512 &&
+    'size' in value && typeof value.size === 'number' && Number.isSafeInteger(value.size) && value.size >= 0 &&
+    'browser_download_url' in value && githubUrl(value.browser_download_url, 'github.com') &&
+    'url' in value && githubUrl(value.url, 'api.github.com') &&
+    (!('digest' in value) || value.digest === null || typeof value.digest === 'string');
+}
+
+function isRelease(value: unknown): value is GitHubReleasePayload {
+  return typeof value === 'object' && value !== null &&
+    'id' in value && positiveId(value.id) &&
+    'tag_name' in value && typeof value.tag_name === 'string' &&
+    'name' in value && (value.name === null || typeof value.name === 'string') &&
+    'body' in value && (value.body === null || typeof value.body === 'string') &&
+    'draft' in value && typeof value.draft === 'boolean' &&
+    'prerelease' in value && typeof value.prerelease === 'boolean' &&
+    'published_at' in value && (value.published_at === null || typeof value.published_at === 'string') &&
+    'assets' in value && Array.isArray(value.assets) && value.assets.every(isReleaseAsset);
+}
+
 export async function readResponseBounded(
   response: Response,
   maxBytes: number,
@@ -57,7 +103,7 @@ export async function readResponseBounded(
   if (contentLength) {
     const parsed = Number(contentLength);
     if (Number.isFinite(parsed) && parsed > maxBytes) {
-      throw new Error(`${label} exceeds size ceiling (${parsed} > ${maxBytes} bytes)`);
+      throw new GitHubDownloadLimitError(`${label} exceeds size ceiling (${parsed} > ${maxBytes} bytes)`);
     }
   }
   const reader = response.body.getReader();
@@ -70,7 +116,7 @@ export async function readResponseBounded(
     total += value.byteLength;
     if (total > maxBytes) {
       await reader.cancel();
-      throw new Error(`${label} exceeds size ceiling (${maxBytes} bytes)`);
+      throw new GitHubDownloadLimitError(`${label} exceeds size ceiling (${maxBytes} bytes)`);
     }
     chunks.push(value);
   }
@@ -181,7 +227,7 @@ export class FetchGitHubClient implements GitHubClient {
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) {
-      throw new Error(`GitHub installation token request failed (${res.status})`);
+      throw releaseHttpError(`GitHub installation token request failed (${res.status})`, res);
     }
     const data = (await res.json()) as { token?: string };
     if (!data.token) {
@@ -222,9 +268,11 @@ export class FetchGitHubClient implements GitHubClient {
       { headers, signal: AbortSignal.timeout(15_000) },
     );
     if (!res.ok) {
-      throw new Error(`GitHub release lookup for ${repoFullName}@${tag} failed (${res.status})`);
+      throw releaseHttpError(`GitHub release lookup for ${repoFullName}@${tag} failed (${res.status})`, res);
     }
-    return (await res.json()) as GitHubReleasePayload;
+    const payload: unknown = await res.json();
+    if (!isRelease(payload)) throw new Error('Invalid GitHub release metadata');
+    return payload;
   }
 
   async downloadAsset(
@@ -232,19 +280,26 @@ export class FetchGitHubClient implements GitHubClient {
     maxBytes: number,
     token?: string,
   ): Promise<Uint8Array> {
-    const targetUrl = token ? asset.url : asset.browser_download_url;
     const headers: Record<string, string> = {
       Accept: 'application/octet-stream',
       'User-Agent': USER_AGENT,
     };
     if (token) headers['Authorization'] = `Bearer ${token}`;
-    const res = await fetch(targetUrl, {
-      headers,
-      redirect: 'follow',
-      signal: AbortSignal.timeout(30_000),
-    });
+    const signal = AbortSignal.timeout(30_000);
+    let res = await fetch(asset.url, { headers, redirect: 'manual', signal });
+    if (res.status === 302) {
+      const location = res.headers.get('location');
+      if (!location) throw new Error('GitHub asset redirect is missing a destination');
+      const redirect = new URL(location);
+      if (redirect.protocol !== 'https:' || redirect.username || redirect.password ||
+          !(redirect.hostname === 'github.com' || redirect.hostname.endsWith('.githubusercontent.com'))) {
+        throw new Error('Invalid GitHub asset redirect destination');
+      }
+      // Installation tokens are scoped to the API request, including on Workers.
+      res = await fetch(redirect, { headers: { 'User-Agent': USER_AGENT }, redirect: 'manual', signal });
+    }
     if (!res.ok) {
-      throw new Error(`GitHub asset download failed for ${asset.name} (${res.status})`);
+      throw releaseHttpError(`GitHub asset download failed for ${asset.name} (${res.status})`, res);
     }
     return readResponseBounded(res, maxBytes, asset.name);
   }

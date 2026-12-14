@@ -8,5 +8,9 @@ export default defineConfig({
     environment: 'node',
     setupFiles: ['./test/web/setup.ts'],
     include: ['test/**/*.test.{ts,tsx}'],
+    coverage: {
+      include: ['shared/**/*.ts', 'worker/src/**/*.ts', 'web/src/**/*.{ts,tsx}'],
+      reporter: ['json-summary', 'text-summary'],
+    },
   },
 });

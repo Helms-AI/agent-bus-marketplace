@@ -21,4 +21,8 @@ Every `release.published` webhook (verified in constant time with GitHub App HMA
 8. **R2 mirror & approval gate:** Mirrors verified immutable blobs to R2; first releases and capability escalations enter `pending_approval`, while subsequent non-breaking releases of approved repos auto-publish.
 9. **Signed index publication:** Increments monotonic `sequence`, signs raw JSON bytes with Ed25519 (`abm-ed25519-2026-91528cddc0b3`), writes to R2, and purges Workers Cache.
 
+The release reader implements Harness SPI `marketplace-release@0.1` (revision `0.1.0`). The GitHub adapter resolves the exact tag, reads assets by their release and asset identities, and verifies byte ceilings, declared sizes, and available SHA-256 digests. The Cloudflare workflow and inline runner bind the same adapter. Both keep the existing GitHub App credentials and the marketplace checksum and approval checks.
+
+The independent `marketplace-repository@0.1` contract concerns Git source refs and commit-pinned file reads. The release scanner needs only the release reader. R2 mirroring and signed catalog publication remain part of the marketplace workflow.
+
 See also [Marketplace Platform Architecture](../architecture/marketplace-platform.md) and [Documentation Index](../index.md).

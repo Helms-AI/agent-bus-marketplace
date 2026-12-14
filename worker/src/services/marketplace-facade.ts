@@ -22,6 +22,7 @@ import {
 import { randomTokenHex, sha256Hex, timingSafeEqualStrings, verifyGitHubWebhookSignature } from '../crypto/ed25519';
 import { getAdminHandles, getPublicBaseUrl, type MarketplaceEnv } from '../env';
 import { FetchGitHubClient, type GitHubClient } from '../github/client';
+import { defaultReleaseSource } from '../releases/github';
 import {
   SESSION_COOKIE_NAME,
   parseCookie,
@@ -445,7 +446,8 @@ export class MarketplaceFacade {
       return { run_id: run.id, mode: 'workflow' };
     }
 
-    const execPromise = runReleaseSecurityWorkflow(this.env, this.github, params);
+    const releases = defaultReleaseSource(this.env, this.github, params.installationId);
+    const execPromise = runReleaseSecurityWorkflow(this.env, releases, params);
     if (ctx) {
       ctx.waitUntil(execPromise);
     } else {
